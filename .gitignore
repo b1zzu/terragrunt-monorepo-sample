@@ -1,0 +1,6 @@
+.terragrunt-cache/
+.terraform/
+.terraform.lock.hcl
+.state/
+.state-floci/
+.terragrunt-cache-floci/
