@@ -1,7 +1,7 @@
 # Where every unit keeps its state: one S3 bucket per environment and region, in the hub account of the environment.
 # Each bucket replicates both ways with the bucket of the same environment in the other region.
 locals {
-  config = read_terragrunt_config("${get_repo_root()}/accounts.hcl").locals
+  config = read_terragrunt_config("${get_repo_root()}/live/accounts.hcl").locals
 
   # Account that holds the state buckets of each environment.
   accounts = {

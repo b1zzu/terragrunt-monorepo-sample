@@ -1,4 +1,5 @@
-# The only place that holds account ids. The key is the account directory name, <account>-<environment>.
+# The only place that holds account ids. The key is the account name,
+# <team>-<environment>, from the path of its units: live/<team>/<environment>.
 locals {
   environments = ["prod", "nonprod"]
   regions      = ["eu-central-1", "eu-north-1"]
