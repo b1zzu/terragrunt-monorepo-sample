@@ -1,5 +1,5 @@
 # Components configured only centrally, from the data at the repository root: every account gets their units without
-# a stack of its own. Each unit is generated at <team>/<environment>/<region | global>/<component>.
+# a stack of its own. Each unit is generated at <team>/<environment>/<region | _global>/<component>.
 locals {
   accounts = read_terragrunt_config("${get_terragrunt_dir()}/accounts.hcl").locals
   network  = read_terragrunt_config("${get_terragrunt_dir()}/network.hcl").locals
@@ -42,7 +42,7 @@ unit "network-spoke" {
 
 unit "iam-trust" {
   source                  = "${get_repo_root()}/catalog/units/iam-trust"
-  path                    = "${each.value}/global/iam-trust"
+  path                    = "${each.value}/_global/iam-trust"
   no_dot_terragrunt_stack = true
 
   expansion {

@@ -19,7 +19,7 @@ grep -q "^  global_region = \"$region\"$" "$root/live/state.hcl" || {
   exit 1
 }
 
-terragrunt run --all --non-interactive --working-dir "$root/live" --filter './*/*/global/*' -- init -reconfigure
+terragrunt run --all --non-interactive --working-dir "$root/live" --filter './*/*/_global/*' -- init -reconfigure
 
 cat <<MSG
 global_region is now $region in live/state.hcl: the global units of this checkout use its buckets and call AWS there.
