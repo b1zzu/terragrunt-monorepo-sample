@@ -90,7 +90,8 @@ terragrunt run --all --working-dir live --filter './*/*/eu-north-1/network-*' --
 
 The [Git filter](https://docs.terragrunt.com/features/filter/git/) `--filter '[main...HEAD] | ./live/**'` detects
 most changes, but not changes to `catalog/units/*/*`: the stacks copy those files into the generated units, and no unit
-reads them. Run a full plan for those changes:
+reads them ([terragrunt#7583](https://github.com/gruntwork-io/terragrunt/issues/7583)). Run a full plan for those
+changes:
 
 ```bash
 if git diff --quiet main...HEAD -- catalog/units; then
