@@ -86,6 +86,24 @@ terragrunt run --all --working-dir live -- validate
 terragrunt run --all --working-dir live --filter './*/*/eu-north-1/network-*' -- plan
 ```
 
+### Plan only the changes
+
+The [Git filter](https://docs.terragrunt.com/features/filter/git/) `--filter '[main...HEAD] | ./live/**'` detects
+most changes, but not changes to `catalog/units/*/*`: the stacks copy those files into the generated units, and no unit
+reads them. Run a full plan for those changes:
+
+```bash
+if git diff --quiet main...HEAD -- catalog/units; then
+  terragrunt run --all --working-dir live --filter '[main...HEAD] | ./live/**' --filter-allow-destroy -- plan
+else
+  terragrunt run --all --working-dir live -- plan
+fi
+```
+
+Keep those changes to a minimum: a unit only wires its inputs, the rest goes where the filter sees it. For example, to
+change the name of the spoke VPCs, change `catalog/modules/network-spoke`, not the `name` input in
+`catalog/units/network-spoke/terragrunt.hcl`; to change a CIDR, change `live/network.hcl`.
+
 ### Create the state buckets
 
 Run this once, before any other unit:
