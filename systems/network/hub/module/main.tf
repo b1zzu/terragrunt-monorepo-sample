@@ -1,8 +1,7 @@
 data "aws_region" "current" {}
 
 locals {
-  azs          = { for i, az in var.azs : az => i }
-  environments = toset([for spoke in var.spokes : spoke.environment])
+  azs = { for i, az in var.azs : az => i }
 }
 
 resource "aws_vpc" "this" {
@@ -60,36 +59,29 @@ resource "aws_nat_gateway" "this" {
   depends_on = [aws_internet_gateway.this]
 }
 
-# One transit gateway per environment, so prod and nonprod spokes cannot reach each other.
 resource "aws_ec2_transit_gateway" "this" {
-  for_each = local.environments
-
-  description                     = "${var.name} ${each.key}"
+  description                     = var.name
   auto_accept_shared_attachments  = "enable"
   default_route_table_association = "enable"
   default_route_table_propagation = "enable"
   dns_support                     = "enable"
 
-  tags = { Name = "${var.name}-${each.key}" }
+  tags = { Name = var.name }
 }
 
 resource "aws_ec2_transit_gateway_vpc_attachment" "this" {
-  for_each = aws_ec2_transit_gateway.this
-
-  transit_gateway_id = each.value.id
+  transit_gateway_id = aws_ec2_transit_gateway.this.id
   vpc_id             = aws_vpc.this.id
   subnet_ids         = [for subnet in aws_subnet.attachment : subnet.id]
 
-  tags = { Name = "${var.name}-${each.key}" }
+  tags = { Name = var.name }
 }
 
 # Central egress: the spokes reach the internet through the NAT gateways of the hub.
 resource "aws_ec2_transit_gateway_route" "default" {
-  for_each = aws_ec2_transit_gateway.this
-
   destination_cidr_block         = "0.0.0.0/0"
-  transit_gateway_attachment_id  = aws_ec2_transit_gateway_vpc_attachment.this[each.key].id
-  transit_gateway_route_table_id = each.value.association_default_route_table_id
+  transit_gateway_attachment_id  = aws_ec2_transit_gateway_vpc_attachment.this.id
+  transit_gateway_route_table_id = aws_ec2_transit_gateway.this.association_default_route_table_id
 }
 
 resource "aws_route_table" "public" {
@@ -105,7 +97,7 @@ resource "aws_route_table" "public" {
     for_each = var.spokes
     content {
       cidr_block         = route.value.cidr
-      transit_gateway_id = aws_ec2_transit_gateway.this[route.value.environment].id
+      transit_gateway_id = aws_ec2_transit_gateway.this.id
     }
   }
 
@@ -142,25 +134,21 @@ resource "aws_route_table_association" "attachment" {
   route_table_id = aws_route_table.attachment[each.key].id
 }
 
-# Shares each transit gateway with the spokes of its environment. Requires resource sharing within the
-# AWS Organization, so the spokes need no accepter.
+# Shares the transit gateway with the spokes. Requires resource sharing within the AWS Organization, so the spokes
+# need no accepter.
 resource "aws_ram_resource_share" "this" {
-  for_each = aws_ec2_transit_gateway.this
-
-  name                      = "${var.name}-${each.key}-tgw"
+  name                      = "${var.name}-tgw"
   allow_external_principals = false
 }
 
 resource "aws_ram_resource_association" "this" {
-  for_each = aws_ec2_transit_gateway.this
-
-  resource_arn       = each.value.arn
-  resource_share_arn = aws_ram_resource_share.this[each.key].arn
+  resource_arn       = aws_ec2_transit_gateway.this.arn
+  resource_share_arn = aws_ram_resource_share.this.arn
 }
 
 resource "aws_ram_principal_association" "this" {
   for_each = var.spokes
 
   principal          = each.value.account_id
-  resource_share_arn = aws_ram_resource_share.this[each.value.environment].arn
+  resource_share_arn = aws_ram_resource_share.this.arn
 }

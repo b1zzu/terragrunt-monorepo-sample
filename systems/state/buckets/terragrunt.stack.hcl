@@ -1,13 +1,15 @@
 locals {
-  regions = read_terragrunt_config("${get_repo_root()}/accounts.hcl").locals.regions
-  account = read_terragrunt_config("${get_repo_root()}/state.hcl").locals.account
+  regions  = read_terragrunt_config("${get_repo_root()}/accounts.hcl").locals.regions
+  accounts = read_terragrunt_config("${get_repo_root()}/state.hcl").locals.accounts
 
-  units = {
-    for region in local.regions : "${local.account}/${region}" => {
-      account = local.account
-      region  = region
+  units = merge([
+    for account in values(local.accounts) : {
+      for region in local.regions : "${account}/${region}" => {
+        account = account
+        region  = region
+      }
     }
-  }
+  ]...)
 }
 
 unit "buckets" {

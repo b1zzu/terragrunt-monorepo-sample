@@ -1,13 +1,14 @@
 locals {
   network = read_terragrunt_config("${get_repo_root()}/systems/network/system.hcl").locals
-  account = local.network.hub_account
 
-  units = {
-    for region in keys(local.network.vpc_cidrs[local.account]) : "${local.account}/${region}" => {
-      account = local.account
-      region  = region
+  units = merge([
+    for account in values(local.network.hub_accounts) : {
+      for region in keys(local.network.vpc_cidrs[account]) : "${account}/${region}" => {
+        account = account
+        region  = region
+      }
     }
-  }
+  ]...)
 }
 
 unit "hub" {

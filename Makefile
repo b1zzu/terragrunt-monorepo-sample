@@ -13,11 +13,18 @@ export AWS_SHARED_CREDENTIALS_FILE := $(FLOCI_DIR)/credentials
 export TG_DOWNLOAD_DIR             := $(FLOCI_DIR)/terragrunt-cache
 
 # The accounts of accounts.hcl, as <account>:<id>.
-ACCOUNTS   := nethub-prod:111111111111 orders-prod:222222222222 payments-nonprod:333333333333
-AWS        = aws --no-cli-pager --profile
-TERRAGRUNT = terragrunt run --all --non-interactive --working-dir systems --filter './*/*/*/$(1)'
+ACCOUNTS     := nethub-prod:100000000001 orders-prod:100000000002 payments-prod:100000000003 \
+                nethub-nonprod:200000000001 orders-nonprod:200000000002 payments-nonprod:200000000003
+ENVIRONMENTS := prod nonprod
+# Management account of the organization of each environment: on Floci, only the management account can share without
+# invitations.
+MANAGEMENT   := nethub-prod nethub-nonprod
+SCOPES       := global eu-central-1 eu-north-1
+TESTS        := $(foreach environment,$(ENVIRONMENTS),$(foreach scope,$(SCOPES),test-$(environment)-$(scope)))
 
-.PHONY: envs floci-profiles test-state test-global test-central test-north floci-up floci-down
+AWS          = aws --no-cli-pager --profile
+
+.PHONY: envs floci-profiles test-state test-global test-central test-north $(TESTS) floci-up floci-down
 
 # Prints the environment that points Terragrunt at the Floci on FLOCI_PORT, to load it into the shell.
 envs:
@@ -38,26 +45,34 @@ floci-profiles:
 test-state:
 	TG_NON_INTERACTIVE=true hack/bootstrap-state-bucket.sh
 
-test-global:
-	$(call TERRAGRUNT,global) -- apply -auto-approve
+# test-<environment>-<scope> applies the units of the accounts of one environment in one scope. The account directory
+# is named <account>-<environment>.
+$(TESTS): test-%:
+	terragrunt run --all --non-interactive --working-dir systems \
+		--filter './*/*/*-$(firstword $(subst -, ,$*))/$(patsubst $(firstword $(subst -, ,$*))-%,%,$*)' \
+		-- apply -auto-approve
 
-test-central:
-	$(call TERRAGRUNT,eu-central-1) -- apply -auto-approve
+test-global: $(foreach environment,$(ENVIRONMENTS),test-$(environment)-global)
+test-central: $(foreach environment,$(ENVIRONMENTS),test-$(environment)-eu-central-1)
+test-north: $(foreach environment,$(ENVIRONMENTS),test-$(environment)-eu-north-1)
 
-test-north:
-	$(call TERRAGRUNT,eu-north-1) -- apply -auto-approve
-
-# Starts Floci on FLOCI_PORT, writes the profiles of its accounts and creates one organization that has RAM sharing
-# enabled, so the hub shares its transit gateways without invitations. Then it creates the state buckets.
+# Starts Floci on FLOCI_PORT, writes the profiles of its accounts and creates one organization per environment, managed
+# by its account in MANAGEMENT, with the accounts of that environment. RAM sharing within each organization is
+# enabled, so each hub shares its transit gateways without invitations. Then it creates the state buckets.
 floci-up: floci-profiles
 	$(PODMAN) run -d --name $(FLOCI_CONTAINER) -p $(FLOCI_PORT):4566 $(FLOCI_IMAGE)
 	until curl -sf $(FLOCI_ENDPOINT)/_floci/health >/dev/null; do sleep 1; done
-	$(AWS) nethub-prod organizations create-organization --feature-set ALL
-	handshake=$$($(AWS) nethub-prod organizations invite-account-to-organization --target Id=222222222222,Type=ACCOUNT --query Handshake.Id --output text) && \
-		$(AWS) orders-prod organizations accept-handshake --handshake-id $$handshake
-	handshake=$$($(AWS) nethub-prod organizations invite-account-to-organization --target Id=333333333333,Type=ACCOUNT --query Handshake.Id --output text) && \
-		$(AWS) payments-nonprod organizations accept-handshake --handshake-id $$handshake
-	$(AWS) nethub-prod ram enable-sharing-with-aws-organization
+	set -e; for management in $(MANAGEMENT); do \
+		$(AWS) $$management organizations create-organization --feature-set ALL >/dev/null; \
+		for account in $(ACCOUNTS); do \
+			name=$${account%%:*}; \
+			[ "$${name##*-}" = "$${management##*-}" ] && [ "$$name" != "$$management" ] || continue; \
+			handshake=$$($(AWS) $$management organizations invite-account-to-organization \
+				--target Id=$${account##*:},Type=ACCOUNT --query Handshake.Id --output text); \
+			$(AWS) $$name organizations accept-handshake --handshake-id $$handshake >/dev/null; \
+		done; \
+		$(AWS) $$management ram enable-sharing-with-aws-organization >/dev/null; \
+	done
 	$(MAKE) --no-print-directory test-state
 
 floci-down:

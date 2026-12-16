@@ -8,7 +8,7 @@ locals {
         region  = region
       }
     }
-    if account != local.network.hub_account
+    if !contains(values(local.network.hub_accounts), account)
   ]...)
 }
 

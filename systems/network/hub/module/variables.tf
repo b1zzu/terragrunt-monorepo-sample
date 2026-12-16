@@ -15,10 +15,9 @@ variable "azs" {
 }
 
 variable "spokes" {
-  description = "Spoke accounts of this region, keyed by account name"
+  description = "Spoke accounts of the environment in this region, keyed by account name"
   type = map(object({
-    account_id  = string
-    environment = string
-    cidr        = string
+    account_id = string
+    cidr       = string
   }))
 }
