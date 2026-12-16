@@ -1,12 +1,72 @@
-# terragrunt-explicit-stacks
+# Terragrunt monorepo sample
 
 Sample Terragrunt monorepo where every component is an explicit stack: a `terragrunt.stack.hcl` generates one
 unit per account and region, each with its own state.
 
+This README explains first why the repository is structured this way and which problems the structure addresses.
+The sections after it describe the layout, the sample infrastructure and how to run it, on AWS or locally.
+
+- [Why this structure](#why-this-structure)
+- [Layout](#layout)
+- [Sample infrastructure](#sample-infrastructure)
+- [Usage](#usage)
+- [Local test](#local-test)
+
+## Why this structure
+
+Most Terragrunt repositories use the layout `live/<account>/<region>/<component>/terragrunt.hcl`: one directory,
+written by hand, for each instance of a component. This repository does not. Across many accounts and regions that
+layout runs into the problems below, each followed by how this structure addresses it.
+
+- **Explicit stacks.** The common layout needs one directory for every combination of component, account and
+  region. Adding an account means copying a directory for each of its components, and the copies drift apart.
+  Here every component is an explicit stack, the direction Terragrunt is taking: its `terragrunt.stack.hcl`
+  generates one unit per account and region from `accounts.hcl` or the `system.hcl` of its system. Above all,
+  adding an account is a change to that data, not a copy: an entry in `accounts.hcl`, and one in the `system.hcl`
+  of each system it takes part in, such as its CIDRs for the network. All units come from one template,
+  `catalog/units/component`, which only includes `root.hcl` and the `component.hcl` of its component, so two units
+  of a component differ only in their account and region. The generated directories are not committed: there is
+  nothing to drift.
+- **One directory per component.** In the common layout the module of a component lives in one place and its
+  inputs in one directory per account and region. A change to a component touches many directories, and a review
+  means comparing copies.
+  Here a component lives in one directory, `systems/<system>/<component>`, with its module, its inputs in
+  `component.hcl` and the stack that generates its units. The units are still generated at
+  `<account>/<region | global>` inside the component, where a hand-written layout would place them: the path is the
+  key of the state and what `--filter` matches, e.g. every unit of one region.
+  Grouping the components in systems follows the
+  [Backstage system model](https://backstage.io/docs/features/software-catalog/system-model). It solves no problem
+  by itself, a flat list of components would work as well, but a standard is better than none.
+- **One state per region.** Terraform cannot plan a state with resources in a region that is down. A state that
+  spans regions cannot be planned while one region is lost, not even for a change in the region that is up.
+  Here each unit, and so each state, holds one account and one region, or the global resources of one account, such
+  as IAM. Smaller states also plan faster and limit what a mistake can reach.
+- **Regions independent of each other.** A unit with no resources in the lost region is still blocked when it
+  depends on a unit of that region or keeps its state there.
+  Here a unit depends only on units of its own region, e.g. a spoke on the hub of its environment and region. Its
+  state is in a bucket of its own region, replicated to the other region. The global units keep their state in one
+  region, which a committed setting switches to the replica when that region is down.
+- **The wrong account.** Credentials for one account can apply a unit meant for another.
+  Here `accounts.hcl` is the only place Terragrunt reads account ids from; the `Makefile` of the local test keeps a
+  copy of them. The provider uses the AWS profile named after the account and refuses any other account id with
+  `allowed_account_ids`.
+- **Testing needs AWS.** Testing a change to the structure itself, such as a new region, needs real accounts.
+  Here the units also run on a local AWS emulator, reached through AWS profiles only, so local runs and CI use the
+  same Terragrunt commands as AWS.
+
+### Trade-offs
+
+- The units exist only after Terragrunt generates them: `terragrunt run` does it before each run, and the run must
+  start from `systems/` so the template in `catalog/` is not taken for a unit.
+- The module is not versioned apart from its inputs: a change reaches every unit of the component at once. Roll it
+  out one region or account at a time with `--filter`.
+- Losing the region of the global state needs a manual switch through a merge request, see
+  [Failover of the global state](#failover-of-the-global-state).
+
 ## Layout
 
 ```
-├── root.hcl                     backend, provider and default tags of every unit
+├── root.hcl                     backend and provider of every unit
 ├── accounts.hcl                 account name -> account id and environment, environments and regions
 ├── state.hcl                    state account of each environment, state buckets and the region of the state of
 │                                the global units
@@ -42,11 +102,15 @@ unit per account and region, each with its own state.
             └── <account>/global/                generated
 ```
 
-A component lives at `systems/<system>/<component>`. Its stack generates the units at
-`<account>/<region | global>`, all from `catalog/units/component`, which includes `root.hcl` and the
-`component.hcl` of the component. The generated directories are not committed.
+| File | Scope | Holds |
+|---|---|---|
+| `root.hcl` | every unit | backend, provider |
+| `accounts.hcl`, `state.hcl` | repository | accounts, environments, regions, state accounts and buckets |
+| `system.hcl` | one system | settings shared by its components |
+| `component.hcl` | one component | module source, dependencies and inputs |
+| `terragrunt.stack.hcl` | one component | the accounts and regions it has a unit in |
 
-A unit never has resources in two regions: Terraform could not plan it while one of the regions is unavailable.
+## Sample infrastructure
 
 | Account | Id | Environment | Role |
 |---|---|---|---|
@@ -60,15 +124,13 @@ A unit never has resources in two regions: Terraform could not plan it while one
 Every environment has the same setup: its own hub account, which holds its network hub and its state buckets, and
 the same spokes.
 
-## Systems
-
 ### state
 
 - **buckets**: the S3 buckets that hold the state of every unit, in the hub account of each environment: one per
-  environment and region, `tfstate-<hub id>-<environment>-<region>`. Each bucket is versioned, encrypted, blocks public
-  access, denies requests without TLS and replicates both ways with the bucket of the same environment in the other
-  region. There is one unit per region, which manages the buckets of its region and their replication, and keeps
-  its state in its own region.
+  environment and region, `tfstate-<hub id>-<environment>-<region>`. Each bucket is versioned, encrypted, blocks
+  public access, denies requests without TLS and replicates both ways with the bucket of the same environment in the
+  other region. There is one unit per region, which manages the buckets of its region and their replication, and
+  keeps its state in its own region.
 
 ### network
 
@@ -104,6 +166,8 @@ sharing enabled.
 
 ## Usage
 
+### Run Terragrunt
+
 The provider uses the AWS profile named after the account directory, e.g. `orders-prod`.
 
 Run Terragrunt with `--working-dir systems`: from the repository root it would also pick up the unit template in
@@ -114,28 +178,12 @@ terragrunt run --all --working-dir systems -- validate
 terragrunt run --all --working-dir systems --filter './network/*/*/eu-north-1' -- plan
 ```
 
-Add a region by adding it to `regions` in `accounts.hcl` and its CIDR to `systems/network/system.hcl`, then apply the
-buckets units.
-
-Add an account:
-
-1. Add it to `accounts` in `accounts.hcl`, named `<account>-<environment>`, with its id and environment.
-2. For a spoke, add its VPC CIDRs to `vpc_cidrs` in `systems/network/system.hcl`: the next free `/16` of its
-   environment. The hub of each region of its environment then shares the transit gateway with it.
-3. For the local test, add it to `ACCOUNTS` in the `Makefile`, as `<account>:<id>`. `make floci-up` invites it to
-   the organization of its environment.
-
-Add an environment by adding it to `environments` in `accounts.hcl`, its hub account to `hub_accounts` in
-`systems/network/system.hcl` and to `accounts` in `state.hcl`, and to `ENVIRONMENTS` and its hub to `MANAGEMENT` in
-the `Makefile`.
-
-### State
+### Create the state buckets
 
 A unit keeps its state in the bucket of its environment and region, under the key of its path, e.g.
 `systems/network/spoke/orders-prod/eu-north-1/terraform.tfstate`. A global unit uses the bucket of `global_region` in
 `state.hcl`, `eu-central-1` by default. The backend uses the AWS profile of the hub account of the environment, e.g.
-`nethub-nonprod`, and locks with a lock file
-in the bucket.
+`nethub-nonprod`, and locks with a lock file in the bucket.
 
 Create the buckets before the first run of any other unit:
 
@@ -146,6 +194,20 @@ hack/bootstrap-state-bucket.sh
 The script applies the buckets units with `--backend-bootstrap`, so Terragrunt first creates the bucket that holds
 the state of each unit, which the module then adopts. It applies twice: first the versioned buckets only, because
 replication needs the replica in the other region to exist.
+
+### Add a region, an account or an environment
+
+- **Region**: add it to `regions` in `accounts.hcl` and its CIDRs to `systems/network/system.hcl`, then apply the
+  buckets units.
+- **Account**:
+  1. Add it to `accounts` in `accounts.hcl`, named `<account>-<environment>`, with its id and environment.
+  2. For a spoke, add its VPC CIDRs to `vpc_cidrs` in `systems/network/system.hcl`: the next free `/16` of its
+     environment. The hub of each region of its environment then shares the transit gateway with it.
+  3. For the local test, add it to `ACCOUNTS` in the `Makefile`, as `<account>:<id>`. `make floci-up` invites it to
+     the organization of its environment.
+- **Environment**: add it to `environments` in `accounts.hcl`, its hub account to `hub_accounts` in
+  `systems/network/system.hcl` and to `accounts` in `state.hcl`, and to `ENVIRONMENTS` and its hub to `MANAGEMENT` in
+  the `Makefile`.
 
 ### Failover of the global state
 
@@ -170,7 +232,7 @@ unit before an apply.
 The units can be deployed to [Floci](https://github.com/floci-io/floci), a local AWS emulator. Floci uses a 12-digit
 access key id as the account id, so the six accounts of `accounts.hcl` exist side by side.
 
-### Start Floci
+### Start and stop Floci
 
 ```bash
 make floci-up
@@ -219,6 +281,10 @@ kept apart from the one used for AWS, in `.floci/<port>/terragrunt-cache/`.
 ```bash
 source <(make --silent envs)   # bash, zsh
 make --silent envs | source    # fish
+```
 
+Then run Terragrunt as on AWS:
+
+```bash
 terragrunt run --all --working-dir systems --filter './network/*/*/eu-north-1' -- plan
 ```
