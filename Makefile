@@ -1,4 +1,4 @@
-FLOCI_IMAGE     ?= docker.io/floci/floci:2.7.0
+FLOCI_IMAGE     ?= docker.io/floci/floci:latest
 FLOCI_PORT      ?= 4566
 FLOCI_CONTAINER ?= terragrunt-explicit-stacks-floci-$(FLOCI_PORT)
 PODMAN          ?= podman
