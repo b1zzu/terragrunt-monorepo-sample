@@ -12,7 +12,7 @@ export AWS_CONFIG_FILE             := $(FLOCI_DIR)/config
 export AWS_SHARED_CREDENTIALS_FILE := $(FLOCI_DIR)/credentials
 export TG_DOWNLOAD_DIR             := $(FLOCI_DIR)/terragrunt-cache
 
-# The accounts of accounts.hcl, as <account>:<id>.
+# The accounts of live/accounts.hcl, as <account>:<id>.
 ACCOUNTS     := nethub-prod:100000000001 orders-prod:100000000002 payments-prod:100000000003 \
                 nethub-nonprod:200000000001 orders-nonprod:200000000002 payments-nonprod:200000000003
 ENVIRONMENTS := prod nonprod
@@ -45,11 +45,10 @@ floci-profiles:
 test-state:
 	TG_NON_INTERACTIVE=true hack/bootstrap-state-bucket.sh
 
-# test-<environment>-<scope> applies the units of the accounts of one environment in one scope. The account directory
-# is named <account>-<environment>.
+# test-<environment>-<scope> applies the units of the accounts of one environment in one scope.
 $(TESTS): test-%:
-	terragrunt run --all --non-interactive --working-dir systems \
-		--filter './*/*/*-$(firstword $(subst -, ,$*))/$(patsubst $(firstword $(subst -, ,$*))-%,%,$*)' \
+	terragrunt run --all --non-interactive --working-dir live \
+		--filter './*/$(firstword $(subst -, ,$*))/$(patsubst $(firstword $(subst -, ,$*))-%,%,$*)/*' \
 		-- apply -auto-approve
 
 test-global: $(foreach environment,$(ENVIRONMENTS),test-$(environment)-global)
