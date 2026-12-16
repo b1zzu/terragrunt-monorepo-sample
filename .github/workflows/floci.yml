@@ -1,0 +1,36 @@
+name: floci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  PODMAN: docker
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # Without tg_command, the action only installs Terragrunt and OpenTofu.
+      - uses: gruntwork-io/terragrunt-action@v3
+        with:
+          tg_version: latest
+          tofu_version: latest
+
+      - name: Start Floci and create the state buckets
+        run: make floci-up
+
+      - name: Apply global units
+        run: make test-global
+
+      - name: Apply eu-central-1 units
+        run: make test-central
+
+      - name: Apply eu-north-1 units
+        run: make test-north

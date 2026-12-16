@@ -2,26 +2,38 @@
 # systems/<system>/<component>/<account>/<region | global>, with its account and region in terragrunt.values.hcl.
 locals {
   accounts = read_terragrunt_config(find_in_parent_folders("accounts.hcl")).locals.accounts
+  state    = read_terragrunt_config(find_in_parent_folders("state.hcl")).locals
   values   = read_terragrunt_config("${get_terragrunt_dir()}/terragrunt.values.hcl")
 
   account         = local.values.account
   account_id      = local.accounts[local.account].id
+  environment     = local.accounts[local.account].environment
   region          = local.values.region
   provider_region = local.region == "global" ? "eu-central-1" : local.region
-
-  # Set by `make test-*`: deploy to a local Floci emulator, where the access key id selects the account.
-  floci_endpoint = get_env("FLOCI_ENDPOINT", "")
-  state_dir      = local.floci_endpoint == "" ? "${get_repo_root()}/.state" : "${get_repo_root()}/.state-floci"
+  state_region    = local.region == "global" ? local.state.global_region : local.region
 }
 
+# The backend reads and writes the state with the AWS profile of the account that holds the state buckets.
 remote_state {
-  backend = "local"
+  backend = "s3"
   generate = {
     path      = "backend.tf"
     if_exists = "overwrite"
   }
   config = {
-    path = "${local.state_dir}/${path_relative_to_include()}/terraform.tfstate"
+    bucket       = local.state.buckets["${local.environment}/${local.state_region}"].name
+    key          = "${path_relative_to_include()}/terraform.tfstate"
+    region       = local.state_region
+    profile      = local.state.account
+    encrypt      = true
+    use_lockfile = true
+
+    # Terragrunt only creates a missing bucket: systems/state/buckets manages its settings.
+    skip_bucket_versioning             = true
+    skip_bucket_ssencryption           = true
+    skip_bucket_enforced_tls           = true
+    skip_bucket_public_access_blocking = true
+    disable_bucket_update              = true
   }
 }
 
@@ -43,21 +55,7 @@ generate "provider" {
     provider "aws" {
       region              = "${local.provider_region}"
       allowed_account_ids = ["${local.account_id}"]
-    %{if local.floci_endpoint == ""}
-      profile = "${local.account}"
-    %{else}
-      access_key                  = "${local.account_id}"
-      secret_key                  = "test"
-      skip_credentials_validation = true
-      skip_metadata_api_check     = true
-
-      endpoints {
-        ec2 = "${local.floci_endpoint}"
-        iam = "${local.floci_endpoint}"
-        ram = "${local.floci_endpoint}"
-        sts = "${local.floci_endpoint}"
-      }
-    %{endif}
+      profile             = "${local.account}"
     }
   EOF
 }
