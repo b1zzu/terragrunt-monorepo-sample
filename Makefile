@@ -48,7 +48,7 @@ test-state:
 # test-<environment>-<scope> applies the units of the accounts of one environment in one scope.
 $(TESTS): test-%:
 	terragrunt run --all --non-interactive --working-dir live \
-		--filter './*/$(firstword $(subst -, ,$*))/$(patsubst $(firstword $(subst -, ,$*))-%,%,$*)/*' \
+		--filter './*/$(firstword $(subst -, ,$*))/$(patsubst global,_global,$(patsubst $(firstword $(subst -, ,$*))-%,%,$*))/*' \
 		-- apply -auto-approve
 
 test-global: $(foreach environment,$(ENVIRONMENTS),test-$(environment)-global)

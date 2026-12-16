@@ -1,4 +1,4 @@
-# Included by every unit, generated at live/<team>/<environment>/<region | global>/<component> by
+# Included by every unit, generated at live/<team>/<environment>/<region | _global>/<component> by
 # live/terragrunt.stack.hcl or by the terragrunt.stack.hcl of the team. The path names the account of the unit,
 # <team>-<environment>, and its region.
 locals {
@@ -10,7 +10,7 @@ locals {
   account_id  = local.accounts[local.account].id
   environment = local.accounts[local.account].environment
   region      = local.path[2]
-  aws_region  = local.region == "global" ? local.state.global_region : local.region
+  aws_region  = local.region == "_global" ? local.state.global_region : local.region
 }
 
 # The backend reads and writes the state with the AWS profile of the account that holds the state buckets of the

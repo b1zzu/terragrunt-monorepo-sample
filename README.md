@@ -90,7 +90,7 @@ structure addresses it.
     └── <team>/
         ├── terragrunt.stack.hcl components of the team, optional
         └── <environment>/                      account <team>-<environment>
-            ├── global/<component>/             generated
+            ├── _global/<component>/            generated
             └── <region>/<component>/           generated
 ```
 
