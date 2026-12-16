@@ -45,7 +45,7 @@ layout runs into the problems below, each followed by how this structure address
   depends on a unit of that region or keeps its state there.
   Here a unit depends only on units of its own region, e.g. a spoke on the hub of its environment and region. Its
   state is in a bucket of its own region, replicated to the other region. The global units keep their state in one
-  region, which a committed setting switches to the replica when that region is down.
+  region and call AWS there, which a committed setting switches to the other region when that region is down.
 - **The wrong account.** Credentials for one account can apply a unit meant for another.
   Here `accounts.hcl` is the only place Terragrunt reads account ids from; the `Makefile` of the local test keeps a
   copy of them. The provider uses the AWS profile named after the account and refuses any other account id with
@@ -182,7 +182,7 @@ terragrunt run --all --working-dir systems --filter './network/*/*/eu-north-1' -
 
 A unit keeps its state in the bucket of its environment and region, under the key of its path, e.g.
 `systems/network/spoke/orders-prod/eu-north-1/terraform.tfstate`. A global unit uses the bucket of `global_region` in
-`state.hcl`, `eu-central-1` by default. The backend uses the AWS profile of the hub account of the environment, e.g.
+`state.hcl`, `eu-central-1` by default, and its provider calls AWS in that region. The backend uses the AWS profile of the hub account of the environment, e.g.
 `nethub-nonprod`, and locks with a lock file in the bucket.
 
 Create the buckets before the first run of any other unit:
@@ -212,8 +212,8 @@ replication needs the replica in the other region to exist.
 ### Failover of the global state
 
 When a region is down, do not run its regional units, the buckets unit included: the units of the other region do
-not depend on it. When the buckets of `global_region` are down, move the global units to the replica of the other
-region:
+not depend on it. When `global_region` is down, move the global units to the other region: their state to its
+replica, and their provider calls with it:
 
 ```bash
 hack/switch-global-state-region.sh eu-north-1

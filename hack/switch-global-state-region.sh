@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Moves the state of the global units to the buckets of another region, and re-initializes the global units
-# of this checkout against them.
+# Moves the global units to another region: their state to its buckets and their provider calls to it, and
+# re-initializes the global units of this checkout against the buckets.
 #
 # Usage: hack/switch-global-state-region.sh <region>
 set -euo pipefail
@@ -22,6 +22,6 @@ grep -q "^  global_region = \"$region\"$" "$root/state.hcl" || {
 terragrunt run --all --non-interactive --working-dir "$root/systems" --filter './*/*/*/global' -- init -reconfigure
 
 cat <<MSG
-global_region is now $region in state.hcl, and the global units of this checkout use its buckets.
+global_region is now $region in state.hcl: the global units of this checkout use its buckets and call AWS there.
 Commit state.hcl and open a merge request: apply the global units only after it is merged.
 MSG
