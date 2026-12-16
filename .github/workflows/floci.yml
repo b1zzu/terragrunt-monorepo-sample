@@ -26,11 +26,20 @@ jobs:
       - name: Start Floci and create the state buckets
         run: make floci-up
 
-      - name: Apply global units
-        run: make test-global
+      - name: prod-global
+        run: make test-prod-global
 
-      - name: Apply eu-central-1 units
-        run: make test-central
+      - name: nonprod-global
+        run: make test-nonprod-global
 
-      - name: Apply eu-north-1 units
-        run: make test-north
+      - name: prod-eu-central-1
+        run: make test-prod-eu-central-1
+
+      - name: nonprod-eu-central-1
+        run: make test-nonprod-eu-central-1
+
+      - name: prod-eu-north-1
+        run: make test-prod-eu-north-1
+
+      - name: nonprod-eu-north-1
+        run: make test-nonprod-eu-north-1

@@ -8,7 +8,8 @@ unit per account and region, each with its own state.
 ```
 ├── root.hcl                     backend, provider and default tags of every unit
 ├── accounts.hcl                 account name -> account id and environment, environments and regions
-├── state.hcl                    state buckets and the region of the state of the global units
+├── state.hcl                    state account of each environment, state buckets and the region of the state of
+│                                the global units
 ├── hack/
 │   ├── bootstrap-state-bucket.sh
 │   └── switch-global-state-region.sh
@@ -19,14 +20,14 @@ unit per account and region, each with its own state.
     │       ├── terragrunt.stack.hcl
     │       ├── component.hcl
     │       ├── module/
-    │       └── nethub-prod/<region>/            generated
+    │       └── nethub-<environment>/<region>/   generated
     ├── network/
-    │   ├── system.hcl           hub account and VPC CIDR of each account per region
+    │   ├── system.hcl           hub account of each environment and VPC CIDR of each account per region
     │   ├── hub/
     │   │   ├── terragrunt.stack.hcl
     │   │   ├── component.hcl    module source and inputs of the hub units
     │   │   ├── module/
-    │   │   └── nethub-prod/<region>/            generated
+    │   │   └── nethub-<environment>/<region>/   generated
     │   └── spoke/
     │       ├── terragrunt.stack.hcl
     │       ├── component.hcl
@@ -47,18 +48,24 @@ A component lives at `systems/<system>/<component>`. Its stack generates the uni
 
 A unit never has resources in two regions: Terraform could not plan it while one of the regions is unavailable.
 
-| Account | Environment | Role |
-|---|---|---|
-| `nethub-prod` | prod | network hub, state buckets |
-| `orders-prod` | prod | spoke |
-| `payments-nonprod` | nonprod | spoke |
+| Account | Id | Environment | Role |
+|---|---|---|---|
+| `nethub-prod` | `100000000001` | prod | network hub, state buckets |
+| `orders-prod` | `100000000002` | prod | spoke |
+| `payments-prod` | `100000000003` | prod | spoke |
+| `nethub-nonprod` | `200000000001` | nonprod | network hub, state buckets |
+| `orders-nonprod` | `200000000002` | nonprod | spoke |
+| `payments-nonprod` | `200000000003` | nonprod | spoke |
+
+Every environment has the same setup: its own hub account, which holds its network hub and its state buckets, and
+the same spokes.
 
 ## Systems
 
 ### state
 
-- **buckets**: the S3 buckets that hold the state of every unit, all in `nethub-prod`: one per environment and
-  region, `tfstate-<nethub-prod id>-<environment>-<region>`. Each bucket is versioned, encrypted, blocks public
+- **buckets**: the S3 buckets that hold the state of every unit, in the hub account of each environment: one per
+  environment and region, `tfstate-<hub id>-<environment>-<region>`. Each bucket is versioned, encrypted, blocks public
   access, denies requests without TLS and replicates both ways with the bucket of the same environment in the other
   region. There is one unit per region, which manages the buckets of its region and their replication, and keeps
   its state in its own region.
@@ -67,17 +74,25 @@ A unit never has resources in two regions: Terraform could not plan it while one
 
 Hub and spoke network per region, `eu-central-1` and `eu-north-1`.
 
-- **hub**: VPC with public subnets, one NAT gateway per AZ and one transit gateway per environment, so prod and
-  nonprod spokes cannot reach each other. Every transit gateway sends `0.0.0.0/0` to the hub VPC (central egress)
-  and is shared through RAM with the spokes of its environment.
-- **spoke**: VPC with private subnets, attached to the transit gateway of its environment. A spoke depends on the
-  hub of its own region only.
+- **hub**: one per environment and region, in the hub account of the environment: VPC with public subnets, one NAT
+  gateway per AZ and one transit gateway. The transit gateway sends `0.0.0.0/0` to the hub VPC (central egress) and
+  is shared through RAM with the spokes of its environment only, so prod and nonprod spokes cannot reach each other.
+- **spoke**: VPC with private subnets, attached to the transit gateway of the hub of its environment. A spoke depends
+  on the hub of its own environment and region only.
 
 | Account | eu-central-1 | eu-north-1 |
 |---|---|---|
-| `nethub-prod` | `10.0.0.0/22` | `10.64.0.0/22` |
-| `orders-prod` | `10.1.0.0/20` | `10.65.0.0/20` |
-| `payments-nonprod` | `10.128.0.0/20` | `10.192.0.0/20` |
+| `nethub-prod` | `10.0.0.0/22` | `10.0.128.0/22` |
+| `orders-prod` | `10.1.0.0/20` | `10.1.128.0/20` |
+| `payments-prod` | `10.2.0.0/20` | `10.2.128.0/20` |
+| `nethub-nonprod` | `10.16.0.0/22` | `10.16.128.0/22` |
+| `orders-nonprod` | `10.17.0.0/20` | `10.17.128.0/20` |
+| `payments-nonprod` | `10.18.0.0/20` | `10.18.128.0/20` |
+
+Each environment has its own `/12`: prod `10.0.0.0/12`, nonprod `10.16.0.0/12`. Each account has the next free `/16`
+of the `/12` of its environment, the hub first. The first `/17` of the account is for `eu-central-1`, the second for
+`eu-north-1`. A hub VPC is a `/22`, a spoke VPC a `/20`, at the start of its `/17`. No CIDR overlaps, within an
+environment or across environments.
 
 The RAM shares do not allow external principals: the accounts must be in one AWS Organization with resource
 sharing enabled.
@@ -100,14 +115,26 @@ terragrunt run --all --working-dir systems --filter './network/*/*/eu-north-1' -
 ```
 
 Add a region by adding it to `regions` in `accounts.hcl` and its CIDR to `systems/network/system.hcl`, then apply the
-buckets units. An account is added to `accounts.hcl`, and for the local test to `ACCOUNTS` and the organization in
+buckets units.
+
+Add an account:
+
+1. Add it to `accounts` in `accounts.hcl`, named `<account>-<environment>`, with its id and environment.
+2. For a spoke, add its VPC CIDRs to `vpc_cidrs` in `systems/network/system.hcl`: the next free `/16` of its
+   environment. The hub of each region of its environment then shares the transit gateway with it.
+3. For the local test, add it to `ACCOUNTS` in the `Makefile`, as `<account>:<id>`. `make floci-up` invites it to
+   the organization of its environment.
+
+Add an environment by adding it to `environments` in `accounts.hcl`, its hub account to `hub_accounts` in
+`systems/network/system.hcl` and to `accounts` in `state.hcl`, and to `ENVIRONMENTS` and its hub to `MANAGEMENT` in
 the `Makefile`.
 
 ### State
 
 A unit keeps its state in the bucket of its environment and region, under the key of its path, e.g.
 `systems/network/spoke/orders-prod/eu-north-1/terraform.tfstate`. A global unit uses the bucket of `global_region` in
-`state.hcl`, `eu-central-1` by default. The backend uses the `nethub-prod` AWS profile and locks with a lock file
+`state.hcl`, `eu-central-1` by default. The backend uses the AWS profile of the hub account of the environment, e.g.
+`nethub-nonprod`, and locks with a lock file
 in the bucket.
 
 Create the buckets before the first run of any other unit:
@@ -141,7 +168,7 @@ unit before an apply.
 ## Local test
 
 The units can be deployed to [Floci](https://github.com/floci-io/floci), a local AWS emulator. Floci uses a 12-digit
-access key id as the account id, so the three accounts of `accounts.hcl` exist side by side.
+access key id as the account id, so the six accounts of `accounts.hcl` exist side by side.
 
 ### Start Floci
 
@@ -151,8 +178,11 @@ make floci-up
 
 1. `make floci-profiles` writes one AWS profile per account in `ACCOUNTS` of the `Makefile`.
 2. Starts the Floci container on port 4566.
-3. Creates one organization: `nethub-prod` is the management account, `orders-prod` and `payments-nonprod` join it.
-   RAM sharing within the organization is enabled, so the hub can share its transit gateways with the spokes.
+3. Creates one organization per environment, whose management account is the hub of the environment in
+   `MANAGEMENT`, and invites the other accounts of the environment. RAM sharing within each organization is enabled,
+   so each hub shares its transit gateways with the spokes of its environment without invitations. On AWS one
+   organization holds every account: Floci 2.7.0 enables sharing for the management account only, not for the whole
+   organization, so a hub outside the management account would have to invite its spokes.
 4. Creates the state buckets with `make test-state`.
 
 Floci runs with `podman`; set `PODMAN=docker` to use Docker. Set `FLOCI_PORT` to run more than one Floci: each port
@@ -164,16 +194,18 @@ that port.
 ### Test one scope
 
 ```bash
-make test-global
-make test-central
-make test-north
+make test-prod-global
+make test-nonprod-eu-central-1
 ```
 
-Each target applies the units of one scope: `global`, `eu-central-1` or `eu-north-1`. The scopes do not depend on
-each other, so each one can run alone.
+`make test-<environment>-<scope>` applies the units of the accounts of one environment, `prod` or `nonprod`, in one
+scope, `global`, `eu-central-1` or `eu-north-1`. The environments and scopes do not depend on each other, so each
+target can run alone. `make test-global`, `make test-central` and `make test-north` apply one scope in both
+environments.
 
-The `floci` workflow in `.github/workflows/floci.yml` runs `make floci-up` and the three targets on every pull
-request and every push to `main`.
+The `floci` workflow in `.github/workflows/floci.yml` runs on every pull request and every push to `main`. It starts
+one Floci with `make floci-up` and deploys to it one step per environment and scope, from `prod-global` to
+`nonprod-eu-north-1`, as every deployment goes to the same AWS.
 
 ### Run Terragrunt against Floci
 

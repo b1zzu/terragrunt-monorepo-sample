@@ -13,7 +13,8 @@ locals {
   state_region    = local.region == "global" ? local.state.global_region : local.region
 }
 
-# The backend reads and writes the state with the AWS profile of the account that holds the state buckets.
+# The backend reads and writes the state with the AWS profile of the account that holds the state buckets of the
+# environment.
 remote_state {
   backend = "s3"
   generate = {
@@ -24,7 +25,7 @@ remote_state {
     bucket       = local.state.buckets["${local.environment}/${local.state_region}"].name
     key          = "${path_relative_to_include()}/terraform.tfstate"
     region       = local.state_region
-    profile      = local.state.account
+    profile      = local.state.accounts[local.environment]
     encrypt      = true
     use_lockfile = true
 

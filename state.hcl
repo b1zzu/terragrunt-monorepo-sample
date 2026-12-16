@@ -1,17 +1,21 @@
-# Where every unit keeps its state: one S3 bucket per environment and region, all in the hub account. Each bucket
-# replicates both ways with the bucket of the same environment in the other region.
+# Where every unit keeps its state: one S3 bucket per environment and region, in the hub account of the environment.
+# Each bucket replicates both ways with the bucket of the same environment in the other region.
 locals {
-  accounts = read_terragrunt_config("${get_repo_root()}/accounts.hcl").locals
+  config = read_terragrunt_config("${get_repo_root()}/accounts.hcl").locals
 
-  account       = "nethub-prod"
-  bucket_prefix = "tfstate-${local.accounts.accounts[local.account].id}"
+  # Account that holds the state buckets of each environment.
+  accounts = {
+    prod    = "nethub-prod"
+    nonprod = "nethub-nonprod"
+  }
 
   buckets = merge([
-    for environment in local.accounts.environments : {
-      for region in local.accounts.regions : "${environment}/${region}" => {
-        name    = "${local.bucket_prefix}-${environment}-${region}"
+    for environment, account in local.accounts : {
+      for region in local.config.regions : "${environment}/${region}" => {
+        name    = "tfstate-${local.config.accounts[account].id}-${environment}-${region}"
+        account = account
         region  = region
-        replica = "${environment}/${one([for other in local.accounts.regions : other if other != region])}"
+        replica = "${environment}/${one([for other in local.config.regions : other if other != region])}"
       }
     }
   ]...)
