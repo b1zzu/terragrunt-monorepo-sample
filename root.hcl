@@ -5,12 +5,11 @@ locals {
   state    = read_terragrunt_config(find_in_parent_folders("state.hcl")).locals
   values   = read_terragrunt_config("${get_terragrunt_dir()}/terragrunt.values.hcl")
 
-  account         = local.values.account
-  account_id      = local.accounts[local.account].id
-  environment     = local.accounts[local.account].environment
-  region          = local.values.region
-  provider_region = local.region == "global" ? "eu-central-1" : local.region
-  state_region    = local.region == "global" ? local.state.global_region : local.region
+  account     = local.values.account
+  account_id  = local.accounts[local.account].id
+  environment = local.accounts[local.account].environment
+  region      = local.values.region
+  aws_region  = local.region == "global" ? local.state.global_region : local.region
 }
 
 # The backend reads and writes the state with the AWS profile of the account that holds the state buckets of the
@@ -22,9 +21,9 @@ remote_state {
     if_exists = "overwrite"
   }
   config = {
-    bucket       = local.state.buckets["${local.environment}/${local.state_region}"].name
+    bucket       = local.state.buckets["${local.environment}/${local.aws_region}"].name
     key          = "${path_relative_to_include()}/terraform.tfstate"
-    region       = local.state_region
+    region       = local.aws_region
     profile      = local.state.accounts[local.environment]
     encrypt      = true
     use_lockfile = true
@@ -54,7 +53,7 @@ generate "provider" {
     }
 
     provider "aws" {
-      region              = "${local.provider_region}"
+      region              = "${local.aws_region}"
       allowed_account_ids = ["${local.account_id}"]
       profile             = "${local.account}"
     }
